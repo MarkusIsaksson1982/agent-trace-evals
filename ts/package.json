@@ -1,1 +1,13 @@
-{"name":"agent-trace-evals-ts","private":true,"type":"module","scripts":{"build":"tsc -p .","test":"tsc -p . && node --test dist/test/"},"devDependencies":{"@types/node":"^20.19.43","typescript":"^5.6.3"}}
+{
+  "name": "agent-trace-evals-ts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test dist/test/rag.test.js dist/test/router.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^5.6.3"
+  }
+}
