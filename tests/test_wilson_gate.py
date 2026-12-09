@@ -32,6 +32,7 @@ class WilsonBound(unittest.TestCase):
 
     def test_edges_are_clamped_to_unit_interval(self):
         self.assertEqual(wilson_lower_bound(0, 0), 0.0)
+        self.assertEqual(wilson_lower_bound(0, -2), 0.0)
         for n in (1, 2, 5, 20, 1000, 10**6):
             self.assertGreaterEqual(wilson_lower_bound(0, n), 0.0)
             self.assertEqual(wilson_lower_bound(0, n), 0.0)  # was about -3e-17 from float error
@@ -46,7 +47,7 @@ class WilsonBound(unittest.TestCase):
         self.assertLess(wilson_lower_bound(40, 50), wilson_lower_bound(80, 100))
 
     def test_impossible_counts_raise(self):
-        for s, n in ((2, 1), (-1, 5)):
+        for s, n in ((2, 1), (-1, 5), (5, 0), (-1, 0), (1, -3)):
             with self.assertRaises(ValueError): wilson_lower_bound(s, n)
 
 

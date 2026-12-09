@@ -6,7 +6,7 @@ A compact, offline Python harness for evaluating tool-using agents through execu
 
 ## Why stochastic and trace-based?
 
-Agent runs can vary even when the prompt stays the same. Repeating each case with several seeds measures its pass rate and Wilson 95% lower bound. By default a case passes only when that lower bound reaches its `min_pass_rate` threshold (the *Wilson gate*), so one lucky run is never treated as success: 1 of 1 has a lower bound of 20.7%, and 4 of 5 only 37.6%. Assertions inspect the trace: which tools ran, whether retrieval came before the answer, whether citations refer to retrieved documents, latency, cost, and span errors. This helps explain *how* a result was produced, alongside checking the final text.
+Agent runs can vary even when the prompt stays the same. Repeating each case with several seeds measures its pass rate and Wilson 95% lower bound. By default a case passes only when that lower bound reaches its `min_pass_rate` threshold (the *Wilson gate*), so with the default threshold of 0.8 one lucky run is never treated as success: 1 of 1 has a lower bound of 20.7%, and 4 of 5 only 37.6%. (A very low threshold can still be met by few runs, and `min_pass_rate: 0` accepts any case that has at least one run.) Assertions inspect the trace: which tools ran, whether retrieval came before the answer, whether citations refer to retrieved documents, latency, cost, and span errors. This helps explain *how* a result was produced, alongside checking the final text.
 
 See [PLAN.md](PLAN.md) for the short update plan and [CHANGELOG.md](CHANGELOG.md) for changes.
 
@@ -55,7 +55,7 @@ The guard uses case-insensitive, token-bounded matching after ignoring whitespac
 | `wilson` (default) | Wilson 95% lower bound of its run-level pass rate ≥ `min_pass_rate` | With the default threshold 0.8, 20 of 20 passes (83.9%) but 19 of 20 does not (76.4%); 16 perfect runs is the minimum. Fewer runs cannot pass; `--runs 2` exits 1 even if both runs are perfect. |
 | `raw` | Observed pass rate ≥ `min_pass_rate` | The behaviour before v0.3. Useful for smoke runs with few seeds. |
 
-Zero runs never pass, all-fail never passes, and the lower bound is clamped to [0, 1]. `wilson_lower_bound` raises `ValueError` for impossible counts. In Python: `evaluate_traces(cases, traces, gate="raw")`, `run_cases(..., gate=...)`, `report_from_traces(..., gate=...)`. Each summary row carries `gate`, and the report footer states which gate was used. Because the threshold is now compared with a lower bound, lower `min_pass_rate` in a case file if you run fewer than about 16 seeds.
+Zero runs never pass, all-fail never passes for any threshold above 0, and the lower bound is clamped to [0, 1]. `wilson_lower_bound` raises `ValueError` for impossible counts. In Python: `evaluate_traces(cases, traces, gate="raw")`, `run_cases(..., gate=...)`, `report_from_traces(..., gate=...)`. Each summary row carries `gate`, and the report footer states which gate was used. Because the threshold is now compared with a lower bound, lower `min_pass_rate` in a case file if you run fewer than about 16 seeds.
 
 ## Sample report
 

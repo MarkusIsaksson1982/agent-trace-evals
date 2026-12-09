@@ -27,9 +27,9 @@ def wilson_lower_bound(successes: int, trials: int, z: float = 1.96) -> float:
 
     trials <= 0 gives 0.0 (no evidence). Raises ValueError when successes is negative or
     exceeds trials, instead of returning a meaningless number."""
-    if trials <= 0: return 0.0
-    if successes < 0 or successes > trials:
+    if successes < 0 or successes > max(trials, 0):
         raise ValueError(f"successes must be between 0 and trials (got {successes} of {trials})")
+    if trials <= 0: return 0.0
     p = successes / trials
     denom = 1 + z * z / trials
     center = p + z * z / (2 * trials)
@@ -39,7 +39,7 @@ def wilson_lower_bound(successes: int, trials: int, z: float = 1.96) -> float:
 
 def case_passes(passed_runs: int, total: int, threshold: float, gate: str = DEFAULT_GATE) -> bool:
     """The per-case pass/fail rule. gate="wilson" (default): the Wilson 95% lower bound of the
-    run-level pass rate must reach the threshold, so a single lucky run is never enough.
+    run-level pass rate must reach the threshold, so with the default 0.8 a single lucky run is never enough.
     gate="raw": the observed pass rate must reach the threshold (the behaviour before v0.3)."""
     if gate not in GATES: raise ValueError(f"gate must be one of {GATES}, got {gate!r}")
     if total <= 0: return False
