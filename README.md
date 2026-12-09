@@ -6,7 +6,7 @@ A compact, offline Python harness for evaluating tool-using agents through execu
 
 ## Why stochastic and trace-based?
 
-Agent runs can vary even when the prompt stays the same. Repeating each case with several seeds measures its pass rate and Wilson 95% lower bound, while a configurable threshold avoids treating one lucky run as success. Assertions inspect the trace: which tools ran, whether retrieval came before the answer, whether citations refer to retrieved documents, latency, cost, and span errors. This helps explain *how* a result was produced, alongside checking the final text.
+Agent runs can vary even when the prompt stays the same. Repeating each case with several seeds measures its pass rate and Wilson 95% lower bound. By default a case passes only when that lower bound reaches its `min_pass_rate` threshold (the *Wilson gate*), so one lucky run is never treated as success: 1 of 1 has a lower bound of 20.7%, and 4 of 5 only 37.6%. Assertions inspect the trace: which tools ran, whether retrieval came before the answer, whether citations refer to retrieved documents, latency, cost, and span errors. This helps explain *how* a result was produced, alongside checking the final text.
 
 See [PLAN.md](PLAN.md) for the short update plan and [CHANGELOG.md](CHANGELOG.md) for changes.
 
@@ -48,6 +48,15 @@ Cases can declare synthetic sensitive fields and guard the final answer:
 
 The guard uses case-insensitive, token-bounded matching after ignoring whitespace and `.,_/'-` separators; values must contain at least three kept characters, and any single part of a value with three or more characters (for example a surname alone) also counts as an echo. `redact_trace` rewrites span `name`, `input`, `output`, and `error` (including nested containers), plus `final_answer`, before traces are written. It preserves `case_id` and span `kind`; redaction covers the whole trace, while the guard evaluates only the final answer. Placeholders are still flagged when saved traces are re-evaluated. This checks declared fields only; it is not general PII detection.
 
+## Pass/fail gate: Wilson lower bound (default) or raw rate
+
+| `--gate` | A case passes when | Notes |
+|---|---|---|
+| `wilson` (default) | Wilson 95% lower bound of its run-level pass rate ≥ `min_pass_rate` | With the default threshold 0.8, 20 of 20 passes (83.9%) but 19 of 20 does not (76.4%); 16 perfect runs is the minimum. Fewer runs cannot pass; `--runs 2` exits 1 even if both runs are perfect. |
+| `raw` | Observed pass rate ≥ `min_pass_rate` | The behaviour before v0.3. Useful for smoke runs with few seeds. |
+
+Zero runs never pass, all-fail never passes, and the lower bound is clamped to [0, 1]. `wilson_lower_bound` raises `ValueError` for impossible counts. In Python: `evaluate_traces(cases, traces, gate="raw")`, `run_cases(..., gate=...)`, `report_from_traces(..., gate=...)`. Each summary row carries `gate`, and the report footer states which gate was used. Because the threshold is now compared with a lower bound, lower `min_pass_rate` in a case file if you run fewer than about 16 seeds.
+
 ## Sample report
 
 | Case | Runs | Passed | Pass rate | Wilson 95% lower | Threshold | Result |
@@ -59,15 +68,17 @@ The guard uses case-insensitive, token-bounded matching after ignoring whitespac
 | Case | Runs | Passed | Pass rate | Wilson 95% lower | Threshold | Result |
 |---|---:|---:|---:|---:|---:|---|
 | refund-policy | 20 | 14 | 70.0% | 48.1% | 80.0% | FAIL |
-| calculator | 20 | 17 | 85.0% | 64.0% | 80.0% | PASS |
-| unknown | 20 | 17 | 85.0% | 64.0% | 80.0% | PASS |
+| calculator | 20 | 17 | 85.0% | 64.0% | 80.0% | FAIL |
+| unknown | 20 | 17 | 85.0% | 64.0% | 80.0% | FAIL |
+
+Under the Wilson gate 85% observed (17 of 20) fails the 80% threshold; with `--gate raw` it would have passed.
 
 Assertion failures: `refund-policy`: `answer_contains` 3, `citations_subset_of_retrieved` 3 · `calculator`: `tool_called` 3, `tool_order` 3, `no_span_errors` 3.
 Each failure is attributed to the assertion that caught it, so you see *what* the agent did wrong (skipped retrieval, wrong tool, hallucinated citation), not only that the answer was off.
 
 ## Regression gate against a baseline
 
-A single PASS/FAIL against a fixed threshold hides slow drift: a case can fall from 100% to 85% and still pass an 80% threshold. The regression gate stores per-case pass rates from a known-good run and fails CI when any case drops by more than `--max-drop` (default 0.05) relative to that baseline.
+A single PASS/FAIL against a fixed threshold hides slow drift: with `--gate raw` a case can fall from 100% to 85% and still pass an 80% threshold, and even under the Wilson gate a case that scores 100% on 100 runs can fall to about 90% and keep passing. The regression gate stores per-case pass rates from a known-good run and fails CI when any case drops by more than `--max-drop` (default 0.05) relative to that baseline.
 
 ```sh
 # 1. record a baseline from a good run (refused if the evaluation itself fails, unless --force-baseline)
@@ -78,7 +89,7 @@ python -m agent_trace_evals run cases/support.json --runs 20 --out out/ --baseli
 python -m agent_trace_evals report out/traces.jsonl --baseline baselines/support.json
 ```
 
-Example with a degraded agent (`--flakiness 0.3`): every case still clears the 80% threshold, so the evaluation passes, but the gate fails:
+Example with a degraded agent (`--flakiness 0.3 --gate raw`): every case still clears the 80% threshold on observed rate, so the evaluation passes, but the gate fails (under the default Wilson gate this run would already fail the evaluation, exit 1):
 
 ```text
 Evaluation PASS; report: out/report.md
@@ -135,7 +146,7 @@ Both modules are deliberately small baselines: `rag_eval.py` retrieval is lexica
 
 The included agent and knowledge base are deliberately small; the agent's keyword overlap is not semantic search, and the simulated cost and latency are illustrative. The Wilson interval describes run-level pass frequency, not model quality in general. A real integration should record provider-reported usage and handle privacy, retries, and tool permissions explicitly.
 
-Built by Markus Isaksson with an agentic workflow (spec by Grok Bot, implementation by a coding agent, reviewed and tested before publishing). Tests: 162 Python tests under pytest (57 of them also run with `python -m unittest discover -s tests`; the RAG, report and regression-gate tests need pytest, the RAG module tests also numpy) and 15 TypeScript `node:test` tests (`cd ts && npm test`). The TypeScript test script lists the compiled files so it also runs on Node 24; CI uses Node 20. No test uses the network or downloads a model.
+Built by Markus Isaksson with an agentic workflow (spec by Grok Bot, implementation by a coding agent, reviewed and tested before publishing). Tests: 176 Python tests under pytest (71 of them also run with `python -m unittest discover -s tests`; the RAG, report and regression-gate tests need pytest, the RAG module tests also numpy) and 15 TypeScript `node:test` tests (`cd ts && npm test`). The TypeScript test script lists the compiled files so it also runs on Node 24; CI uses Node 20. No test uses the network or downloads a model.
 
 License: code MIT (`LICENSE`); the synthetic RAG corpus and queries in `rag_data/` are CC0; the recorded traces contain reranker scores and model output, see `rag_data/LICENSE-DATA`.
 

@@ -43,10 +43,15 @@ class RunnerTests(unittest.TestCase):
     def test_pass_fail_threshold(self):
         cases = [{"id":"x", "question":"x", "assertions":[{"type":"answer_contains","args":["yes"]}], "min_pass_rate":0.5}]
         traces = [Trace("x", i, i, final_answer="yes" if i < 3 else "no") for i in range(4)]
-        summary = evaluate_traces(cases, traces)["cases"][0]
+        summary = evaluate_traces(cases, traces, gate="raw")["cases"][0]
         self.assertEqual(summary["pass_rate"], 0.75)
         self.assertTrue(summary["passed"])
         self.assertEqual(summary["assertion_failures"], {"answer_contains": 1})
+        # Same traces under the default Wilson gate: 3 of 4 has a lower bound of about 0.30, below 0.5.
+        wilson = evaluate_traces(cases, traces)["cases"][0]
+        self.assertAlmostEqual(wilson["wilson_lower_bound"], 0.3006, places=3)
+        self.assertFalse(wilson["passed"])
+        self.assertEqual(wilson["gate"], "wilson")
 
     def test_flakiness_zero_and_high(self):
         clean = run_agent("Can I get a refund?", KB, 0, 0)
@@ -65,8 +70,14 @@ class RunnerTests(unittest.TestCase):
 
     def test_cli_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            good = subprocess.run([sys.executable, "-m", "agent_trace_evals", "run", str(ROOT / "cases/support.json"), "--runs", "2", "--out", tmp], cwd=ROOT)
+            good = subprocess.run([sys.executable, "-m", "agent_trace_evals", "run", str(ROOT / "cases/support.json"), "--runs", "20", "--out", tmp], cwd=ROOT)
             self.assertEqual(good.returncode, 0)
+            # Two perfect runs are not enough evidence for the default 0.8 threshold under the Wilson gate...
+            few = subprocess.run([sys.executable, "-m", "agent_trace_evals", "run", str(ROOT / "cases/support.json"), "--runs", "2", "--out", str(Path(tmp)/"fewout")], cwd=ROOT)
+            self.assertEqual(few.returncode, 1)
+            # ...but pass under the raw gate (the pre-0.3 rule).
+            raw = subprocess.run([sys.executable, "-m", "agent_trace_evals", "run", str(ROOT / "cases/support.json"), "--runs", "2", "--gate", "raw", "--out", str(Path(tmp)/"rawout")], cwd=ROOT)
+            self.assertEqual(raw.returncode, 0)
             cases = Path(tmp) / "fail.json"
             cases.write_text(json.dumps([{"id":"bad", "question":"What is 2 + 2?", "assertions":[{"type":"answer_contains","args":["never"]}]}]))
             bad = subprocess.run([sys.executable, "-m", "agent_trace_evals", "run", str(cases), "--runs", "1", "--out", str(Path(tmp)/"badout")], cwd=ROOT)

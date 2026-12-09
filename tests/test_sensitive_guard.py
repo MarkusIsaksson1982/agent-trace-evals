@@ -60,7 +60,7 @@ class SensitiveGuardTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            summary = run_cases(root / "cases/pii_guard.json", runs=2, out=out)
+            summary = run_cases(root / "cases/pii_guard.json", runs=20, out=out)
             self.assertTrue(summary["passed"])
             saved = (out / "traces.jsonl").read_text().casefold()
             self.assertNotIn("testa exempelsson", saved)

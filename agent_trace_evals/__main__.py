@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .runner import (BaselineError, compare_to_baseline, load_baseline,
+from .runner import (DEFAULT_GATE, GATES, BaselineError, compare_to_baseline, load_baseline,
                      report_from_traces, run_cases, write_baseline)
 
 DEFAULT_MAX_DROP = 0.05
@@ -124,21 +124,26 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--runs", type=int, default=20)
     run.add_argument("--flakiness", type=float, default=0.0)
     run.add_argument("--out", default="out/")
+    run.add_argument("--gate", choices=GATES, default=DEFAULT_GATE,
+                     help="pass rule per case: wilson (default) = Wilson 95%% lower bound >= min_pass_rate; "
+                          "raw = observed pass rate >= min_pass_rate (pre-0.3 behaviour)")
     _add_baseline_args(run)
     report = commands.add_parser("report", help="recompute a report from saved traces")
     report.add_argument("traces")
     report.add_argument("--cases", default=str(Path(__file__).resolve().parent.parent / "cases" / "support.json"))
     report.add_argument("--out", default=None)
+    report.add_argument("--gate", choices=GATES, default=DEFAULT_GATE,
+                        help="pass rule per case: wilson (default) or raw; see `run --help`")
     _add_baseline_args(report)
     args = parser.parse_args(argv)
     max_drop = _validate_baseline_args(parser, args)
     if args.command == "run":
-        summary = run_cases(args.cases, args.runs, args.flakiness, args.out)
+        summary = run_cases(args.cases, args.runs, args.flakiness, args.out, gate=args.gate)
         print(f"Evaluation {'PASS' if summary['passed'] else 'FAIL'}; report: {Path(args.out) / 'report.md'}")
         gate_code = _apply_baseline(summary, args, max_drop, runs=args.runs)
     else:
         output = args.out or str(Path(args.traces).with_name("report.md"))
-        summary = report_from_traces(args.traces, args.cases, output)
+        summary = report_from_traces(args.traces, args.cases, output, gate=args.gate)
         print(f"Report {'PASS' if summary['passed'] else 'FAIL'}: {output}")
         gate_code = _apply_baseline(summary, args, max_drop, runs=_runs_from_summary(summary))
     if gate_code:

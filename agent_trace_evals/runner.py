@@ -18,13 +18,33 @@ from .trace import Trace, read_jsonl, redact_trace, write_jsonl
 BASELINE_VERSION = 1
 
 
+GATES = ("wilson", "raw")
+DEFAULT_GATE = "wilson"
+
+
 def wilson_lower_bound(successes: int, trials: int, z: float = 1.96) -> float:
+    """Lower end of the Wilson score interval for `successes` out of `trials`, clamped to [0, 1].
+
+    trials <= 0 gives 0.0 (no evidence). Raises ValueError when successes is negative or
+    exceeds trials, instead of returning a meaningless number."""
     if trials <= 0: return 0.0
+    if successes < 0 or successes > trials:
+        raise ValueError(f"successes must be between 0 and trials (got {successes} of {trials})")
     p = successes / trials
     denom = 1 + z * z / trials
     center = p + z * z / (2 * trials)
-    margin = z * math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials))
-    return (center - margin) / denom
+    margin = z * math.sqrt(max(0.0, p * (1 - p) / trials + z * z / (4 * trials * trials)))
+    return min(1.0, max(0.0, (center - margin) / denom))
+
+
+def case_passes(passed_runs: int, total: int, threshold: float, gate: str = DEFAULT_GATE) -> bool:
+    """The per-case pass/fail rule. gate="wilson" (default): the Wilson 95% lower bound of the
+    run-level pass rate must reach the threshold, so a single lucky run is never enough.
+    gate="raw": the observed pass rate must reach the threshold (the behaviour before v0.3)."""
+    if gate not in GATES: raise ValueError(f"gate must be one of {GATES}, got {gate!r}")
+    if total <= 0: return False
+    if gate == "raw": return passed_runs / total >= threshold
+    return wilson_lower_bound(passed_runs, total) >= threshold
 
 
 def load_cases(path: str | Path) -> list[dict[str, Any]]:
@@ -49,7 +69,8 @@ def load_cases(path: str | Path) -> list[dict[str, Any]]:
     return cases
 
 
-def evaluate_traces(cases: list[dict[str, Any]], traces: list[Trace]) -> dict[str, Any]:
+def evaluate_traces(cases: list[dict[str, Any]], traces: list[Trace], gate: str = DEFAULT_GATE) -> dict[str, Any]:
+    if gate not in GATES: raise ValueError(f"gate must be one of {GATES}, got {gate!r}")
     summaries = []
     by_id: dict[str, list[Trace]] = {case["id"]: [] for case in cases}
     for trace in traces:
@@ -86,10 +107,11 @@ def evaluate_traces(cases: list[dict[str, Any]], traces: list[Trace]) -> dict[st
                           "passed_runs": passing_runs, "pass_rate": rate,
                           "abstained_runs": abstained_runs, "abstain_rate": abstain_rate,
                           "wilson_lower_bound": wilson_lower_bound(passing_runs, total),
-                          "min_pass_rate": threshold, "passed": total > 0 and rate >= threshold,
+                          "min_pass_rate": threshold, "gate": gate,
+                          "passed": case_passes(passing_runs, total, threshold, gate),
                           "assertion_failures": dict(failed)})
     total_runs = sum(row["runs"] for row in summaries)
-    return {"cases": summaries, "abstain_rate": (sum(row["abstained_runs"] for row in summaries) / total_runs
+    return {"gate": gate, "cases": summaries, "abstain_rate": (sum(row["abstained_runs"] for row in summaries) / total_runs
                                                    if total_runs else None),
             "passed": bool(summaries) and all(row["passed"] for row in summaries)}
 
@@ -108,7 +130,10 @@ def format_report(summary: dict[str, Any]) -> str:
         lines.extend(["", "## Failures by assertion", *fails])
     overall = summary.get("abstain_rate")
     overall_text = "unavailable" if overall is None else f"{overall:.1%}"
-    lines.extend(["", f"Overall human-review rate: {overall_text}",
+    gate = summary.get("gate", "raw")
+    gate_text = ("a case passes when the Wilson 95% lower bound of its pass rate reaches the threshold" if gate == "wilson"
+                 else "a case passes when its observed pass rate reaches the threshold (raw gate, no confidence bound)")
+    lines.extend(["", f"Gate: {gate}; {gate_text}.", f"Overall human-review rate: {overall_text}",
                   f"**Overall: {'PASS' if summary['passed'] else 'FAIL'}**", ""])
     return "\n".join(lines)
 
@@ -293,7 +318,8 @@ def compare_to_baseline(summary: dict[str, Any], baseline: Baseline, max_drop: f
 
 
 def run_cases(cases_path: str | Path, runs: int = 20, flakiness: float = 0.0,
-              out: str | Path = "out", kb_path: str | Path | None = None) -> dict[str, Any]:
+              out: str | Path = "out", kb_path: str | Path | None = None,
+              gate: str = DEFAULT_GATE) -> dict[str, Any]:
     if runs < 1: raise ValueError("runs must be at least 1")
     cases = load_cases(cases_path)
     if kb_path is None: kb_path = Path(__file__).resolve().parent.parent / "kb" / "support_kb.json"
@@ -303,13 +329,13 @@ def run_cases(cases_path: str | Path, runs: int = 20, flakiness: float = 0.0,
     out_dir = Path(out); out_dir.mkdir(parents=True, exist_ok=True)
     fields = {case["id"]: case.get("sensitive", {}) for case in cases}
     write_jsonl([redact_trace(trace, fields.get(trace.case_id, {})) for trace in traces], out_dir / "traces.jsonl")
-    summary = evaluate_traces(cases, traces)
+    summary = evaluate_traces(cases, traces, gate)
     write_report(summary, out_dir / "report.md")
     return summary
 
 
 def report_from_traces(traces_path: str | Path, cases_path: str | Path,
-                       output_path: str | Path | None = None) -> dict[str, Any]:
-    summary = evaluate_traces(load_cases(cases_path), read_jsonl(traces_path))
+                       output_path: str | Path | None = None, gate: str = DEFAULT_GATE) -> dict[str, Any]:
+    summary = evaluate_traces(load_cases(cases_path), read_jsonl(traces_path), gate)
     if output_path is not None: write_report(summary, output_path)
     return summary
